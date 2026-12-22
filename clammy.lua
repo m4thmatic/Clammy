@@ -23,7 +23,7 @@
 addon.author   = 'MathMatic/DrifterX';
 addon.name     = 'Clammy';
 addon.desc     = 'Clamming calculator: displays bucket weight, items in bucket, & approximate value.';
-addon.version  = '1.2.1';
+addon.version  = '1.3.0';
 
 require('common');
 local const = require('constants');
@@ -38,7 +38,6 @@ local defaultConfig = T{
 	log = T{ false, },
 	tone = T{ false, },
 	useStopTone = T{ true, },
-	trackMoonPhase = T{ true, },
 	colorWeightBasedOnValue = T{ true, },
 	hideInDifferentZone = T{ true, },
 	autoResetLog = T{ true, },
@@ -56,9 +55,10 @@ local defaultConfig = T{
 	alwaysStopAtThirdBucket = T{ true, },
 	checkEquippedItem = T{ true, },
 	windowScaling = T{ 1.0, },
-	showDayOfWeek = T{ true, },
 	showClammyHealth = T{ true, },
 	showClammingAttempts = T{ true, },
+	clammingSkill = T{ 0.0, },
+	showClammingSkill = T{ true, },
 }
 Config = Settings.load(defaultConfig);
 
@@ -99,17 +99,7 @@ local clammy = T{
 	hasHQBody = false,
 	bodyItemId = 0,
 	legItemId = 0,
-	moonTable = T{
-		moonPhase = "",
-		moonPercent = 0,
-	},
-	vanaTime = T{
-		dayName = "",
-		dayOfWeekColor = T{
-			0, 0, 0, 0,
-		},
-		hourInt = 0,
-	},
+	vanaHour = 0,
 	bucketColor = {1.0,1.0,1.0,1.0},
 	stopSound = false,
 	items = Config.items,
@@ -122,6 +112,13 @@ local clammy = T{
 }
 clammy.filePath = clammy.fileDir .. clammy.fileName;
 clammy.filePathBroken = clammy.fileDir .. clammy.fileNameBroken;
+
+Settings.register('settings', 'clammy_settings', function(settings)
+	Config = settings;
+	clammy.items = Config.items;
+	clammy.hideInDifferentZone = Config.hideInDifferentZone;
+	clammy = func.syncStartingBucketSize(clammy);
+end);
 
 --------------------------------------------------------------------
 ashita.events.register('load', 'load_cb', function()

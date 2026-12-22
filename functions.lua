@@ -3,40 +3,62 @@ require('common');
 local chat = require('chat');
 local imgui = require('imgui');
 local func = T{};
-local colorConverter = imgui.ColorConvertU32ToFloat4;
 local defaultFont = imgui.GetFont();
 local defaultFontSize = imgui.GetFontSize();
+
+local getStartingBucketSize = function()
+	if (Config.clammingSkill[1] >= 20) then
+		return 150;
+	elseif (Config.clammingSkill[1] >= 10) then
+		return 100;
+	end
+	return 50;
+end
+
+func.syncStartingBucketSize = function(clammy)
+	if (not clammy.hasBucket) then
+		clammy.bucketSize = getStartingBucketSize();
+		clammy.relativeWeight = clammy.bucketSize - clammy.weight;
+	end
+	return clammy;
+end
 
 local openLogFile = function(clammy, notBroken)
 	if (ashita.fs.create_directory(clammy.fileDir) ~= false) then
         local file;
+		local headers = 'Date, Item, Gil, Vendor, BucketsPurchased, BucketsReceived, WearingHQGear, VanaHour\n';
 		if notBroken == false then
 			local fileExists = io.open(clammy.filePathBroken, 'r');
 			if (fileExists == nil) then
 				file = io.open(clammy.filePathBroken, 'a');
-				-- DateTime (String), Item Name(String), Configured Item Sell price when placed in bucket(Int), Whether or not the item is sold to a vendor(Bool),
-				-- Percentage of moon phase (Signed Int), Number of buckets paid for(Int), Number of buckets received including transfer buckets (Int), 
-				-- Whether or not HQ clamming legs are equipped (Bool), Current vana'diel day of the week(String), Current vana'diel hour (Int)
-				local headers = 'Date, Item, Gil, Vendor, MoonPhase, BucketsPurchased, BucketsReceived, WearingHQGear, VanaDay, VanaHour\n'
 				if (file ~= nil) then
 					file:write(headers);
 					io.close(file);
 				end
 			else
+				local existingHeaders = fileExists:read('*l');
 				io.close(fileExists);
+				if (existingHeaders ~= headers:sub(1, -2)) then
+					print('Clammy: Cannot append to a log with a different header.');
+					return;
+				end
 			end
 			file = io.open(clammy.filePathBroken, 'a');
 		else
 			local fileExists = io.open(clammy.filePath, 'r');
 			if (fileExists == nil) then
 				file = io.open(clammy.filePath, 'a');
-				local headers = 'Date, Item, Gil, Vendor, MoonPhase, BucketsPurchased, BucketsReceived, WearingHQGear, VanaDay, VanaHour\n'
 				if (file ~= nil) then
 					file:write(headers);
 					io.close(file);
 				end
 			else
+				local existingHeaders = fileExists:read('*l');
 				io.close(fileExists);
+				if (existingHeaders ~= headers:sub(1, -2)) then
+					print('Clammy: Cannot append to a log with a different header.');
+					return;
+				end
 			end
 			file = io.open(clammy.filePath, 'a');
 		end
@@ -46,6 +68,8 @@ local openLogFile = function(clammy, notBroken)
 		else
 			return file;
 		end
+	else
+		print("Clammy: Could not create log directory.");
 	end
 end
 
@@ -162,9 +186,12 @@ local calcRedBucket = function(clammy)
 				clammy.stopSound = true;
 			end
 		elseif (Config.alwaysStopAtThirdBucket[1] == false) then
-			local clammingIncidentModifier = 0.9;
-			if (clammy.hasHQBody == true) then
-				clammingIncidentModifier = 0.95;
+			local clammingIncidentModifier = 1;
+			if (Config.clammingSkill[1] < 10) then
+				clammingIncidentModifier = 0.9;
+				if (clammy.hasHQBody == true) then
+					clammingIncidentModifier = 0.95;
+				end
 			end
 			local modifiedLowValue = math.floor(Config.lowValue[1] * clammingIncidentModifier);
 			local modifiedMidValue = math.floor(Config.midValue[1] * clammingIncidentModifier);
@@ -191,18 +218,23 @@ local calcRedBucket = function(clammy)
 	return clammy;
 end
 
+local getVanaHour = function()
+	local pVanaTime = ashita.memory.find('FFXiMain.dll', 0, 'B0015EC390518B4C24088D4424005068', 0, 0);
+	local pointer = ashita.memory.read_uint32(pVanaTime + 0x34);
+	local rawTime = ashita.memory.read_uint32(pointer + 0x0C) + 92514960;
+	return math.floor(rawTime / 144) % 24;
+end
+
 local writeBucket = function(clammy, item)
 	local fdata = {
 		datetime = os.date('%Y-%m-%d %H:%M:%S'),
 		item = item.item,
 		gil = item.gil[1],
 		vendor = item.vendor[1],
-		moonPercent = clammy.moonTable.moonPercent,
 		bucketsPurchased = clammy.bucketsPurchased,
 		bucketsReceived = clammy.bucketsReceived,
 		hasHQLegs = clammy.hasHQLegs,
-		dayOfWeek = clammy.vanaTime.dayName,
-		currentHour = clammy.vanaTime.hourInt,
+		currentHour = clammy.vanaHour,
 	}
 	table.insert(clammy.trackingBucket, fdata);
 	return clammy;
@@ -222,6 +254,8 @@ local playSound = function(clammy)
 end
 
 local getClammingBucket = function(clammy)
+	clammy.bucketSize = getStartingBucketSize();
+	clammy.relativeWeight = clammy.bucketSize - clammy.weight;
 	clammy.bucketsPurchased = clammy.bucketsPurchased + 1;
 	clammy.bucketsReceived = clammy.bucketsReceived + 1;
 	clammy.percentRemaining = 1;
@@ -233,8 +267,7 @@ end
 
 local sessionTimeout = function(clammy)
 	if(Config.resetFullSession[1] == true) then
-		local hasBucketKI = AshitaCore:GetMemoryManager():GetPlayer():HasKeyItem(511);
-		if hasBucketKI == true then
+		if clammy.hasBucket == true then
 			clammy.bucketsPurchased = 1;
 			clammy.bucketsReceived = 1;
 		else
@@ -271,36 +304,6 @@ local updateLastClammingAction = function(clammy)
 		clammy = sessionTimeout(clammy);
 	end
 	return clammy;
-end
-
-local handleBucket = function(clammy)
-	local hasBucketKI = AshitaCore:GetMemoryManager():GetPlayer():HasKeyItem(511);
-	if (hasBucketKI == true) then
-		if (clammy.hasBucket == false) and (clammy.bucketIsBroke == false) then
-			return getClammingBucket(clammy);
-		end
-		if (clammy.hasBucket == true) and (clammy.bucketIsBroke == true) then
-			clammy = func.emptyBucket(clammy, false, false);
-			clammy = calculateTimePerBucket(clammy);
-			clammy.playTone = true;
-			clammy.stopSound = true;
-			return clammy;
-		end
-		return clammy;
-	else
-		if (clammy.hasBucket == true) and (clammy.bucketIsBroke == false) then
-			clammy = func.emptyBucket(clammy, true, false);
-			clammy = calculateTimePerBucket(clammy);
-			clammy = updateLastClammingAction(clammy);
-			return clammy;
-		end
-		if (clammy.hasBucket == false) and (clammy.bucketIsBroke == true) then
-			clammy.bucketIsBroke = false;
-			clammy = calcRedBucket(clammy);
-			return clammy;
-		end
-		return clammy;
-	end
 end
 
 local calculateChanceOfBreak = function(clammy, remainingWeight)
@@ -355,7 +358,7 @@ local calculateChanceOfBreak = function(clammy, remainingWeight)
 			percentWeight = 0,
 		};
 	end
-	if (clammy.bucketSize == 200) then
+	if (clammy.bucketSize == 200 and Config.clammingSkill[1] < 10) then
 		local clammingIncidentModifier = 0.9;
 		if (clammy.hasHQBody == true) then
 			clammingIncidentModifier = 0.95;
@@ -378,9 +381,17 @@ local formatChanceBreak = function(percentWeight)
 	return percentWeight;
 end
 
-local renderGeneralConfig = function(settingsTabHeight)
+local renderGeneralConfig = function(settingsTabHeight, clammy)
     imgui.Text('General Settings');
     imgui.BeginChild('settings_general', { 0, settingsTabHeight, }, ImGuiChildFlags_Borders);
+		imgui.SetNextItemWidth(100);
+		if (imgui.InputFloat('Clamming Skill', Config.clammingSkill, 0.1, 0.1, '%.1f')) then
+			Config.clammingSkill[1] = math.floor(math.max(0, math.min(60, Config.clammingSkill[1])) * 10 + 0.5) / 10;
+			func.syncStartingBucketSize(clammy);
+		end
+		imgui.ShowHelp('Set your current clamming skill from 0.0 to 60.0. Skill-ups update it automatically.');
+		imgui.Checkbox('Show Clamming Skill', Config.showClammingSkill);
+		imgui.ShowHelp('Show clamming skill in the main window.');
 		imgui.SliderFloat('Window Scale', Config.windowScaling, 0.1, 2.0, '%.2f');
 		imgui.ShowHelp('Scale the window bigger/smaller.');
         imgui.Checkbox('Items in Bucket', Config.showItems);
@@ -389,10 +400,6 @@ local renderGeneralConfig = function(settingsTabHeight)
         imgui.ShowHelp('Toggles whether total clamming value, gil earned per hour, and buckets purchased should be shown.');
 		imgui.Checkbox('Split gil/hr and total session value by Vendor/AH', Config.splitItemsBySellType);
 		imgui.ShowHelp('Toggles whether session info should show split between items sold to vendor and items sold to AH.');
-        imgui.Checkbox('Show Moon Info', Config.trackMoonPhase);
-        imgui.ShowHelp('Toggles if moon phase should be shown in window.');
-		imgui.Checkbox('Show day of week', Config.showDayOfWeek);
-		imgui.ShowHelp('Show the day of the week in Vana\'diel time.');
         imgui.Checkbox('Set Weight Color Based On Value', Config.colorWeightBasedOnValue);
         imgui.ShowHelp('Toggles if the weight in the window should be based on value of the bucket.');
 		imgui.Checkbox('Show Profit', Config.subtractBucketCostFromGilEarned);
@@ -410,7 +417,7 @@ local renderGeneralConfig = function(settingsTabHeight)
 		imgui.Checkbox('No clammy outside the bay', Config.hideInDifferentZone);
         imgui.ShowHelp('What happens in Bibiki Bay stays in Bibiki Bay?');
 		imgui.Checkbox('Always Stop After 3rd Bucket', Config.alwaysStopAtThirdBucket);
-		imgui.ShowHelp('Always turns the bucket color red at 131 or more weight.');
+		imgui.ShowHelp('Always turns the bucket color red at 131 or more weight, regardless of skill.');
 		imgui.Checkbox('Log Results', Config.log);
         imgui.ShowHelp('Toggles if Clammy should create a log file.');
 		if (Config.log[1] == true) then
@@ -595,22 +602,27 @@ local renderItemListConfig = function(settingsTabHeight)
 end
 
 local resetSession = function(clammy)
-	local hasBucketKI = AshitaCore:GetMemoryManager():GetPlayer():HasKeyItem(511);
+	local hasBucket = clammy.hasBucket;
 
 	clammy.startingTime = os.clock();
 	clammy = updateLastClammingAction(clammy);
-	clammy.bucketStartTime = 0;
+	clammy.bucketStartTime = hasBucket and os.clock() or 0;
+	clammy.bucketTimeWith = 0;
 	clammy.fileName = ('log_%s.txt'):fmt(os.date('%Y_%m_%d__%H_%M_%S'));
 	clammy.filePathBroken =('log_broken_%s.txt'):fmt(os.date('%Y_%m_%d__%H_%M_%S'));
 	clammy.filePath = clammy.fileDir .. clammy.fileName;
 	clammy = func.emptyBucket(clammy, false, true);
+	clammy.hasBucket = hasBucket;
+	if (hasBucket) then
+		clammy.percentRemaining = 1;
+	end
 	clammy.gilPerHour = 0;
 	clammy.gilPerHourMinusBucket = 0;
 	clammy.gilPerHourAH = 0;
 	clammy.gilPerHourNPC = 0;
 	clammy.clammingAttemptsPerHour = 0;
 	clammy.clammingAttempts = 0;
-	if hasBucketKI == true then
+	if hasBucket == true then
 		clammy.bucketsPurchased = 1;
 		clammy.bucketsReceived = 1;
 	else
@@ -680,56 +692,6 @@ local formatInt = function(number)
     else
         return 'NaN';
     end
-end
-
-local getTimestamp = function()
-    local pVanaTime = ashita.memory.find('FFXiMain.dll', 0, 'B0015EC390518B4C24088D4424005068', 0, 0);
-    local pointer = ashita.memory.read_uint32(pVanaTime + 0x34);
-    local rawTime = ashita.memory.read_uint32(pointer + 0x0C) + 92514960;
-    local timestamp = {};
-	timestamp.day = math.floor(rawTime / 3456);
-    timestamp.hour = math.floor(rawTime / 144) % 24;
-    timestamp.minute = math.floor((rawTime % 144) / 2.4);
-	timestamp.dayOfWeekInt = (math.floor(rawTime / 3456) % 8);
-    return timestamp;
-end
-
-local getMoon = function(clammy)
-    local timestamp = getTimestamp();
-    local moonIndex = ((timestamp.day + 26) % 84) + 1;
-    if (moonIndex < 43) then
-		clammy.moonTable.moonPercent = const.moonPhasePercent[moonIndex]  * -1;
-	else
-		clammy.moonTable.moonPercent = const.moonPhasePercent[moonIndex];
-	end
-    clammy.moonTable.moonPhase = const.moonPhase[moonIndex];
-    return clammy;
-end
-
-local getVanaTime = function(clammy)
-	local timestamp = getTimestamp();
-	local daysOfWeekColorTable = T{
-		Firesday = {colorConverter(255), colorConverter(40), colorConverter(40), 1},
-		Earthsday = {colorConverter(200), colorConverter(200), colorConverter(0), 1},
-		Watersday = {colorConverter(0), colorConverter(109), colorConverter(160), 1},
-		Windsday = {colorConverter(48), colorConverter(200), colorConverter(48), 1},
-		Iceday = {colorConverter(150), colorConverter(150), colorConverter(240), 1},
-		Lightningday = {colorConverter(255), colorConverter(181), colorConverter(255), 1},
-		Lightsday = {colorConverter(227), colorConverter(227), colorConverter(227), 1},
-		Darksday = {colorConverter(15), colorConverter(15), colorConverter(16), 1},
-	}
-	for _, day in ipairs(const.daysOfWeek) do
-		if timestamp.dayOfWeekInt == day.dayInt then
-			clammy.vanaTime.dayName = day.Name;
-			clammy.vanaTime.dayOfWeekColor = daysOfWeekColorTable[day.Name];
-		end
-	end
-	if clammy.vanaTime.dayOfWeekColor == nil then
-		clammy.vanaTime.dayName = 'Unknown day!?';
-		clammy.vanaTime.dayOfWeekColor = {colorConverter(255), colorConverter(255), colorConverter(255), 1};
-	end
-	clammy.vanaTime.hourInt = timestamp.hour;
-	return clammy;
 end
 
 local formatTimestamp = function(timer)
@@ -854,22 +816,10 @@ local togglePlayTone = function(shouldPlayTone)
 	Settings.save();
 end
 
-local toggleTrackMoon = function(shouldShowMoon)
-    if (shouldShowMoon == "true") or (shouldShowMoon == nil and Config.trackMoonPhase[1] == false) then
-        Config.trackMoonPhase[1] = true;
-        print(chat.header(addon.name):append(chat.message('Display Moon turned on.')));
-    elseif (shouldShowMoon == "false") or (shouldShowMoon == nil and Config.trackMoonPhase == true) then
-        Config.trackMoonPhase[1] = false;
-        print(chat.header(addon.name):append(chat.message('Display Moon turned off.')));
-    end
-
-    Settings.save();
-end
-
 func.emptyBucket = function(clammy, turnedIn, isReset)
-    clammy.bucketSize = 50;
+    clammy.bucketSize = getStartingBucketSize();
 	clammy.weight = 0;
-	clammy.relativeWeight = 50;
+	clammy.relativeWeight = clammy.bucketSize;
 	clammy.percentRemaining = 0;
 	clammy.money = 0;
 	clammy.hasBucket = false;
@@ -879,38 +829,35 @@ func.emptyBucket = function(clammy, turnedIn, isReset)
 		clammy.bucket[idx] = 0;
 	end
 	if (isReset == false) then
-        if (Config.log[1] == true) and (Config.legacyLog[1] == false) then
-            local file = openLogFile(clammy, turnedIn);
-            for _,row in ipairs(clammy.trackingBucket) do
-                if turnedIn == true then
-                    clammy.sessionValue = clammy.sessionValue + row.gil;
-                    if(row.vendor == true) then
-                        clammy.sessionValueNPC = clammy.sessionValueNPC + row.gil;
-                    else
-                        clammy.sessionValueAH = clammy.sessionValueAH + row.gil;
-                    end
-                end
-				-- CSV columns:
-				-- DateTime (String), Item Name(String), Configured Item Sell price when placed in bucket(Int), Whether or not the item is sold to a vendor(Bool),
-				-- Percentage of moon phase (Signed Int), Number of buckets paid for(Int), Number of buckets received including transfer buckets (Int), 
-				-- Whether or not HQ clamming legs are equipped (Bool), Current vana'diel day of the week(String), Current vana'diel hour (Int) 
-                local fdata = ('%s, %s, %s, %s, %s, %s, %s, %s, %s, %s\n'):fmt(
+		local file;
+		if (Config.log[1] == true) and (Config.legacyLog[1] == false) then
+			file = openLogFile(clammy, turnedIn);
+		end
+		for _,row in ipairs(clammy.trackingBucket) do
+			if (turnedIn == true) then
+				clammy.sessionValue = clammy.sessionValue + row.gil;
+				if (row.vendor == true) then
+					clammy.sessionValueNPC = clammy.sessionValueNPC + row.gil;
+				else
+					clammy.sessionValueAH = clammy.sessionValueAH + row.gil;
+				end
+			end
+			if (file ~= nil) then
+                local fdata = ('%s, %s, %s, %s, %s, %s, %s, %s\n'):fmt(
                     row.datetime,
                     row.item,
                     row.gil,
                     row.vendor,
-                    row.moonPercent,
                     row.bucketsPurchased,
 					row.bucketsReceived,
 					row.hasHQLegs,
-					row.dayOfWeek,
 					row.currentHour
                 );
-                file:write(fdata);
-            end
-            closeLogFile(file);
-        end
-    end
+				file:write(fdata);
+			end
+		end
+		closeLogFile(file);
+	end
 
 	clammy.trackingBucket = {};
 	if Config.subtractBucketCostFromGilEarned[1] == true then
@@ -992,11 +939,6 @@ func.handleChatCommands = function(args, clammy)
 		return clammy;
 	end
 
-	if(args[2]:any('showmoon')) then
-		toggleTrackMoon(args[3]);
-		return clammy;
-	end
-
 	if (#args == 3 and args[2]:any('showitems')) then --turns loggin on/off
         toggleShowItems(args[3]);
         return clammy;
@@ -1018,9 +960,53 @@ end
 
 func.handleTextIn = function(e, clammy)
 
-	local hasBucketKI = AshitaCore:GetMemoryManager():GetPlayer():HasKeyItem(511);
 	local areaId = AshitaCore:GetMemoryManager():GetParty():GetMemberZone(0);
 	if (areaId ~= 4) then
+		return clammy;
+	end
+
+	local message = e.message:strip_colors();
+	local skill = message:match('Your clamming skill has increased by %d+%.?%d* raising it to (%d+%.?%d*)%.');
+	if (skill ~= nil and (skill:match('^%d+$') or skill:match('^%d+%.%d$'))) then
+		local value = tonumber(skill);
+		if (value >= 0 and value <= 60 and Config.clammingSkill[1] ~= value) then
+			Config.clammingSkill[1] = value;
+			func.syncStartingBucketSize(clammy);
+			if (not Settings.save()) then
+				print(chat.header(addon.name):append(chat.error('Failed to save clamming skill.')));
+			end
+		end
+	end
+
+	local mode = bit.band(e.mode, 0xFF);
+	if (mode ~= 142 and mode ~= 150 and mode ~= 151) then
+		return clammy;
+	end
+
+	local lowerMessage = message:lower();
+	if (lowerMessage:find('obtained key item: clamming kit', 1, true)) then
+		if (not clammy.hasBucket) then
+			clammy = getClammingBucket(clammy);
+		end
+		return clammy;
+	end
+
+	if (lowerMessage:find('you return the clamming kit', 1, true)) then
+		if (clammy.hasBucket) then
+			clammy = func.emptyBucket(clammy, not clammy.bucketIsBroke, false);
+			clammy = calculateTimePerBucket(clammy);
+			clammy = updateLastClammingAction(clammy);
+		end
+		clammy.bucketIsBroke = false;
+		return clammy;
+	end
+
+	if (lowerMessage:find('dropped the clamming kit', 1, true)) then
+		if (clammy.hasBucket) then
+			clammy = func.emptyBucket(clammy, false, false);
+			clammy = calculateTimePerBucket(clammy);
+		end
+		clammy.bucketIsBroke = false;
 		return clammy;
 	end
 
@@ -1035,22 +1021,35 @@ func.handleTextIn = function(e, clammy)
     }
 
 	--Your clamming capacity has increased to XXX ponzes!
-	if (string.match(e.message, "Your clamming capacity has increased to")) then
-		clammy.bucketSize = clammy.bucketSize + 50;
+	local capacity = lowerMessage:match('your clamming capacity has increased to (%d+) ponzes');
+	if (capacity ~= nil) then
+		if (not clammy.hasBucket) then
+			clammy = getClammingBucket(clammy);
+		end
+		clammy.bucketSize = tonumber(capacity);
 		clammy.percentRemaining = 1;
 		clammy.bucketsReceived = clammy.bucketsReceived + 1;
 		clammy.bucketColor = {1.0, 1.0, 1.0, 1.0};
 		clammy.bucketShouldBeTurnedIn = false;
 		clammy = calculateTimePerBucket(clammy);
 		clammy.bucketStartTime = os.clock();
-		clammy.relativeWeight = clammy.relativeWeight + 50;
+		clammy.relativeWeight = clammy.bucketSize - clammy.weight;
 		clammy = updateLastClammingAction(clammy);
 		return clammy;
 	end
 
-	if (string.match(e.message, "You find a") and (hasBucketKI == true)) then
+	local foundItem = lowerMessage:match('you find an? (.-) and toss it into your bucket');
+	local broke = lowerMessage:find('too much for the bucket', 1, true)
+		or lowerMessage:find('something jumps into your bucket and breaks through the bottom', 1, true)
+		or lowerMessage:find('all your shellfish are washed back into the sea', 1, true);
+	if (foundItem ~= nil) then
+		if (not clammy.hasBucket) then
+			clammy = getClammingBucket(clammy);
+		end
+		local matched = false;
 		for idx,citem in ipairs(clammy.items) do
-			if (string.match(string.lower(e.message), string.lower(citem.item)) ~= nil) then
+			if (foundItem:find(citem.item:lower(), 1, true) ~= nil) then
+				matched = true;
 				clammy = writeBucket(clammy, citem);
 				clammy = updateLastClammingAction(clammy);
 				clammy.weight = clammy.weight + citem.weight;
@@ -1077,15 +1076,23 @@ func.handleTextIn = function(e, clammy)
 				clammy.playTone = true;
 
 				if (Config.log[1] == true) and (Config.legacyLog[1] == true) then
-					writeLogFile(citem);
+					writeLogFile(clammy, citem);
 				end
-				if (string.match(e.message, "All your shellfish are washed back into the sea")) then
-					clammy.stopSound = true;
-					clammy.bucketIsBroke = true;
-				end
-				return clammy;
+				break;
 			end
 		end
+		if (not matched) then
+			print(chat.header(addon.name):append(chat.warning('Unrecognized clamming item: ' .. foundItem)));
+		end
+	end
+	if (broke and not clammy.bucketIsBroke) then
+		if (clammy.hasBucket) then
+			clammy = func.emptyBucket(clammy, false, false);
+			clammy = calculateTimePerBucket(clammy);
+		end
+		clammy.bucketIsBroke = true;
+		clammy.playTone = true;
+		clammy.stopSound = true;
 	end
     return clammy;
 end
@@ -1131,7 +1138,7 @@ func.renderEditor = function(clammy)
 
         if (imgui.BeginTabBar('##clammy_tabbar', ImGuiTabBarFlags_NoCloseWithMiddleMouseButton)) then
             if (imgui.BeginTabItem('General', nil)) then
-                renderGeneralConfig(settingsTabHeight);
+                renderGeneralConfig(settingsTabHeight, clammy);
                 imgui.EndTabItem();
             end
             if (imgui.BeginTabItem('Items', nil)) then
@@ -1150,6 +1157,11 @@ func.renderClammy = function(clammy)
 	-- handling if player is nil zoning
 	local player = GetPlayerEntity();
 	local areaId = AshitaCore:GetMemoryManager():GetParty():GetMemberZone(0);
+	if (areaId ~= 0 and areaId ~= 4 and clammy.hasBucket) then
+		clammy = func.emptyBucket(clammy, false, false);
+		clammy = calculateTimePerBucket(clammy);
+		clammy.bucketIsBroke = false;
+	end
 	if ((areaId ~= 4) and (Config.hideInDifferentZone[1] == true)) then -- when zoning or outside Bibiki Bay
 		return clammy;
 	end
@@ -1157,10 +1169,7 @@ func.renderClammy = function(clammy)
 		clammy = getCurrentEquip(clammy);
 	end
 
-	-- 
-	clammy = handleBucket(clammy);
-	clammy = getVanaTime(clammy);
-	clammy = getMoon(clammy);
+	clammy.vanaHour = getVanaHour();
 	local bucketBreakChance = calculateChanceOfBreak(clammy, (clammy.bucketSize - clammy.weight));
 
 	-- Handling auto reset of session
@@ -1181,22 +1190,15 @@ func.renderClammy = function(clammy)
 
 		local normalFontSize = 1 * Config.windowScaling[1] * defaultFontSize;
 		local enlargedFontSize = 1.3 * Config.windowScaling[1] * defaultFontSize;
-		if (clammy.hasBucket == true) then
-			imgui.TextColored({0.0, 1.0, 0.0, 1.0}, "Bucket")
-		elseif(clammy.bucketIsBroke == true) then
-			imgui.TextColored({0.1, 0.1, 0.1, 1.0}, "Bucket")
-		else
-			imgui.TextColored({0.9, 0.9, 0.0, 1.0}, "Bucket")
-		end
-		clammy = calcRedBucket(clammy);
-		imgui.SameLine()
-		imgui.Text("Weight [" .. clammy.bucketSize .. "]:");
+		imgui.Text('Bucket Status: ');
 		imgui.SameLine();
-		imgui.PushFont(defaultFont, enlargedFontSize);
-		imgui.SetCursorPosY(imgui.GetCursorPosY() - (2 * Config.windowScaling[1]));
-		imgui.TextColored(clammy.bucketColor, tostring(clammy.weight));
-		imgui.PopFont();
-		imgui.PushFont(defaultFont, normalFontSize);
+		if (clammy.hasBucket == true) then
+			imgui.TextColored({0.0, 1.0, 0.0, 1.0}, "[Has Bucket]");
+		elseif(clammy.bucketIsBroke == true) then
+			imgui.TextColored({0.5, 0.0, 0.0, 1.0}, "[Broken]");
+		else
+			imgui.TextColored({0.5, 0.8, 0.8, 1.0}, "[No Bucket]");
+		end
 		imgui.SameLine();
 		imgui.SetCursorPosX(imgui.GetCursorPosX() + imgui.GetColumnWidth() - imgui.GetStyle().FramePadding.x - imgui.CalcTextSize("[999]"));
 		local cdTime = math.floor(clammy.cooldown - os.clock());
@@ -1209,6 +1211,15 @@ func.renderClammy = function(clammy)
 		else
 			imgui.TextColored({ 1.0, 1.0, 0.5, 1.0 }, "  [" .. cdTime .. "]");
 		end
+
+		clammy = calcRedBucket(clammy);
+		imgui.Text("Bucket Weight: ");
+		imgui.SameLine();
+		imgui.PushFont(defaultFont, enlargedFontSize);
+		imgui.SetCursorPosY(imgui.GetCursorPosY() - (2 * Config.windowScaling[1]));
+		imgui.TextColored(clammy.bucketColor, tostring(clammy.weight) .. "/" .. tostring(clammy.bucketSize));
+		imgui.PopFont();
+		imgui.PushFont(defaultFont, normalFontSize);
 		if (Config.showValue[1] == true) then
 			imgui.Text("Estimated Value: " .. formatInt(clammy.money));
 		end
@@ -1309,17 +1320,6 @@ func.renderClammy = function(clammy)
 		if (Config.showClammingAttempts[1] == true) then
 			imgui.Text('Clamming digs:          '.. clammy.clammingAttempts .. " (" .. math.round(clammy.clammingAttemptsPerHour, 1) .. " dpm)")
 		end
-		if (Config.trackMoonPhase[1] == true) then
-			imgui.Separator();
-			imgui.Text("Current moon phase is: " .. clammy.moonTable.moonPhase);
-			imgui.Text("Current moon phase percentage is: " .. clammy.moonTable.moonPercent .. "%");
-		end
-		if (Config.showDayOfWeek[1] == true) then
-			imgui.Separator();
-			imgui.Text("The current day is: "); imgui.SameLine(); imgui.SetCursorPosX(imgui.CalcTextSize("The current day is:  "))
-			imgui.TextColored(clammy.vanaTime.dayOfWeekColor, "".. clammy.vanaTime.dayName);
-		end
-
 		if (Config.checkEquippedItem[1] == true) then
 			imgui.Separator();
 			imgui.Text('HQ legs: ') imgui.SameLine(); imgui.SetCursorPosX(imgui.CalcTextSize('HQ legs:  '));
@@ -1334,6 +1334,10 @@ func.renderClammy = function(clammy)
 			else
 				imgui.TextColored({1, 0, 0, 1}, tostring(clammy.hasHQBody));
 			end
+		end
+
+		if (Config.showClammingSkill[1] == true) then
+			imgui.Text(('Clamming Skill:      %.1f'):format(Config.clammingSkill[1]));
 		end
 
 		if (Config.showItems[1] == true) then
