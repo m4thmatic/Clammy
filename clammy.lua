@@ -22,55 +22,53 @@
 
 addon.author   = 'MathMatic/DrifterX';
 addon.name     = 'Clammy';
-addon.desc     = 'Clamming calculator: displays bucket weight, items in bucket, & approximate value.';
-addon.version  = '1.3.0';
+addon.desc     = 'Clamming calculator: displays bucket weight, items in bucket, value, and other stats.';
+addon.version  = '2.0.0';
 
 require('common');
 local const = require('constants');
-local func = require('functions');
-Settings = require('settings');
+local bucket = require('bucket');
+local messages = require('messages');
+local ui = require('ui');
+local Settings = require('settings');
 
 
 local defaultConfig = T{
 	showItems = T{ true, },
-	showValue = T{ true, },
+	showBucketValue = T{ true, },
+	showWeightBar = T{ true, },
 	showSessionInfo = T{ true, },
-	log = T{ false, },
+	showGilMade = T{ true, },
+	showGilPerHour = T{ true, },
+	showBucketsPurchased = T{ true, },
+	showSessionLength = T{ true, },
+	showSessionSkillGain = T{ true, },
 	tone = T{ false, },
 	useStopTone = T{ true, },
-	colorWeightBasedOnValue = T{ true, },
 	hideInDifferentZone = T{ true, },
-	autoResetLog = T{ true, },
-	resetFullSession = T{ false, },
+	autoResetSession = T{ false, },
 	minutesBeforeAutoReset = T{ 120, },
 	highValue = T{ 5000 },
 	midValue = T{ 1000 },
 	lowValue = T{ 500 },
 	items = const.clammingItems,
-	splitItemsBySellType = T{ true, },
 	subtractBucketCostFromGilEarned = T{ true, },
 	showAverageTimePerBucket = T{ true, },
 	showPercentChanceToBreak = T{ true, },
-	legacyLog = T{ false, },
-	alwaysStopAtThirdBucket = T{ true, },
 	checkEquippedItem = T{ true, },
 	windowScaling = T{ 1.0, },
-	showClammyHealth = T{ true, },
 	showClammingAttempts = T{ true, },
+	showDigsPerMinute = T{ true, },
 	clammingSkill = T{ 0.0, },
 	showClammingSkill = T{ true, },
 }
-Config = Settings.load(defaultConfig);
+local Config = Settings.load(defaultConfig);
 
 local clammy = T{
 	bucketSize = 50,
-	relativeWeight = 50,
-	percentRemaining = 0,
 	weight = 0,
 	money  = 0,
 	sessionValue = 0,
-	sessionValueNPC = 0,
-	sessionValueAH = 0,
 	bucketsPurchased = 0,
 	bucketsReceived = 0,
 	bucket = {},
@@ -78,57 +76,85 @@ local clammy = T{
 	cooldown = 0,
 	startingTime = os.clock(),
 	clammingAttempts = 0,
+	sessionSkillGain = 0,
 	bucketStartTime = 0,
 	lastClammingAction = os.clock(),
 	sessionWasReset = false,
 	bucketAverageTime = 0,
 	bucketTimeWith = 0,
 	gilPerHour = 0,
-	gilPerHourNPC = 0,
-	gilPerHourAH = 0,
 	gilPerHourMinusBucket = 0,
 	clammingAttemptsPerHour = 0,
 	trueSessionValue = 0,
-	trueSessionValueNPC = 0,
-	trueSessionValueAH = 0,
 	hasBucket = false,
 	bucketIsBroke = false,
-	bucketShouldBeTurnedIn = false,
 	editorIsOpen = T{ false, },
 	hasHQLegs = false,
 	hasHQBody = false,
 	bodyItemId = 0,
 	legItemId = 0,
-	vanaHour = 0,
-	bucketColor = {1.0,1.0,1.0,1.0},
 	stopSound = false,
-	items = Config.items,
-	hideInDifferentZone = Config.hideInDifferentZone,
-	fileName = ('log_%s.txt'):fmt(os.date('%Y_%m_%d__%H_%M_%S')),
-	fileNameBroken = ('log_broken_%s.txt'):fmt(os.date('%Y_%m_%d__%H_%M_%S')),
-	fileDir = ('%s\\addons\\Clammy\\logs\\'):fmt(AshitaCore:GetInstallPath()),
 	playTone = false,
 	showItemSeparator = false,
 }
-clammy.filePath = clammy.fileDir .. clammy.fileName;
-clammy.filePathBroken = clammy.fileDir .. clammy.fileNameBroken;
 
-Settings.register('settings', 'clammy_settings', function(settings)
+local function applySettings(settings)
+	local migrated = settings.autoResetLog ~= nil or settings.resetFullSession ~= nil
+		or settings.log ~= nil or settings.legacyLog ~= nil or settings.showClammyHealth ~= nil
+		or settings.splitItemsBySellType ~= nil or settings.alwaysStopAtThirdBucket ~= nil
+		or settings.showValue ~= nil or settings.showGilMadeNPC ~= nil
+		or settings.showGilMadeAH ~= nil or settings.showGilPerHourNPC ~= nil
+		or settings.showGilPerHourAH ~= nil or settings.colorWeightBasedOnValue ~= nil;
+	local autoResetSession = settings.autoResetSession[1];
+	-- Preserve the old full-session timeout preference while removing log settings.
+	if (settings.autoResetLog ~= nil and settings.resetFullSession ~= nil) then
+		autoResetSession = settings.autoResetLog[1] and settings.resetFullSession[1];
+	end
+	settings.autoResetSession = T{ autoResetSession };
+	settings.showBucketValue = T{ settings.showBucketValue[1] };
+	settings.showWeightBar = T{ settings.showWeightBar[1] };
+	if (settings.splitItemsBySellType ~= nil) then
+		settings.showDigsPerMinute = T{ settings.showClammingAttempts[1] };
+	end
+	for _, field in ipairs({
+		'showGilMade', 'showGilPerHour', 'showBucketsPurchased', 'showSessionLength', 'showDigsPerMinute',
+		'showSessionSkillGain',
+	}) do
+		settings[field] = T{ settings[field][1] };
+	end
+	settings.splitItemsBySellType = nil;
+	settings.alwaysStopAtThirdBucket = nil;
+	settings.showValue = nil;
+	settings.showGilMadeNPC = nil;
+	settings.showGilMadeAH = nil;
+	settings.showGilPerHourNPC = nil;
+	settings.showGilPerHourAH = nil;
+	settings.colorWeightBasedOnValue = nil;
+	settings.autoResetLog = nil;
+	settings.resetFullSession = nil;
+	settings.log = nil;
+	settings.legacyLog = nil;
+	settings.showClammyHealth = nil;
 	Config = settings;
-	clammy.items = Config.items;
-	clammy.hideInDifferentZone = Config.hideInDifferentZone;
-	clammy = func.syncStartingBucketSize(clammy);
-end);
+	bucket.syncStartingBucketSize(clammy, Config);
+	if (migrated and not Settings.save()) then
+		print('Clammy: Failed to save migrated settings.');
+	end
+end
+
+Settings.register('settings', 'clammy_settings', applySettings);
+applySettings(Config);
 
 --------------------------------------------------------------------
 ashita.events.register('load', 'load_cb', function()
-	clammy = func.emptyBucket(clammy, true, true);
+	clammy = bucket.empty(clammy, Config, true, true);
+	ui.loadIcons();
 
 end);
 
 --------------------------------------------------------------------
 ashita.events.register('unload', 'unload_cb', function()
-
+	ui.unloadIcons();
 end);
 
 --------------------------------------------------------------------
@@ -142,7 +168,7 @@ ashita.events.register('command', 'command_cb', function (e)
     -- Block all related commands..
     e.blocked = true;
 
-	clammy = func.handleChatCommands(args, clammy);
+	clammy = messages.handleCommand(args, clammy, Config, Settings);
 end);
 
 --------------------------------------------------------------------
@@ -152,7 +178,7 @@ ashita.events.register('text_in', 'Clammy_HandleText', function (e)
         return;
     end
 
-	clammy = func.handleTextIn(e, clammy);
+	clammy = messages.handleText(e, clammy, Config, Settings);
 
 end);
 
@@ -164,8 +190,10 @@ end);
 ashita.events.register('d3d_present', 'present_cb', function ()
 
 	if (clammy.editorIsOpen[1] == true) then
-		clammy = func.renderEditor(clammy);
+		clammy = ui.renderEditor(clammy, Config, Settings);
 	end
 
-	clammy = func.renderClammy(clammy);
+	if (bucket.updateFrame(clammy, Config)) then
+		clammy = ui.renderClammy(clammy, Config);
+	end
 end);

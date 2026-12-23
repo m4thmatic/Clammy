@@ -1,4 +1,26 @@
+local colors = {
+    windowBackground = {0.0, 0.0, 0.05, 0.8},
+    windowBorder = {0.2, 0.2, 0.3, 0.5},
+    normal = {1.0, 1.0, 1.0, 1.0},
+    breakCertain = {1.0, 0.0, 0.0, 1.0},
+    breakHigh = {0.9, 0.05, 0.0, 1.0},
+    breakMediumHigh = {1.0, 0.32, 0.0, 1.0},
+    breakMedium = {1.0, 0.98, 0.0, 1.0},
+    breakLow = {0.8, 0.8, 0.3, 1.0},
+    breakNone = {0.5, 0.8, 0.5, 1.0},
+    weightBarBackground = {0.15, 0.15, 0.15, 1},
+    hasBucket = {0.5, 1.0, 0.5, 1.0},
+    broken = {0.5, 0.0, 0.0, 1.0},
+    noBucket = {0.5, 0.8, 0.8, 1.0},
+    ready = {0.5, 1.0, 0.5, 1.0},
+    cooldown = {1.0, 1.0, 0.5, 1.0},
+    session = {0.5, 0.8, 0.8, 1.0},--{0.0, 0.75, 0.60, 1},
+};
+
 local constants = T{
+    colors = colors,
+    windowBorderSize = 3.0,
+    weightBarOpacity = 0.8,
     clammingItems = {
         { item = "Bibiki slug",				    weight = 3,	    gil = T{10}, 	vendor = {true},    rarity = T{0.0952463341840045},  },
         { item = "Bibiki urchin", 			    weight = 6,	    gil = T{750}, 	vendor = {true},    rarity = T{0.0108136165059042},  },
