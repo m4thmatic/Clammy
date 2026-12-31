@@ -34,6 +34,36 @@ local function updateSessionValue(clammy, config)
 	end
 end
 
+local openLogFile = function(clammy)
+	if (ashita.fs.create_directory(clammy.fileDir) ~= false) then
+        local file;
+		local fileExists = io.open(clammy.filePath, 'r');
+		if (fileExists == nil) then
+			file = io.open(clammy.filePath, 'a');
+			local headers = 'DigTime, Item, Gil, CurrentSkill, WearingHQGear, DigSkilledUp, DigsSinceLastSkillUp, NewBucket, BrokeBucket\n'
+			if (file ~= nil) then
+				file:write(headers);
+				io.close(file);
+			end
+		else
+			io.close(fileExists);
+		end
+		file = io.open(clammy.filePath, 'a');
+
+		if (file == nil) then
+			print("Clammy: Could not open log file.")
+		else
+			return file;
+		end
+	end
+end
+
+local closeLogFile = function(file)
+	if (file ~= nil) then
+		io.close(file)
+	end
+end
+
 function bucket.calculateTimePerBucket(clammy)
 	local elapsed = os.clock() - clammy.bucketStartTime;
 	clammy.bucketTimeWith = clammy.bucketTimeWith + elapsed;
@@ -54,9 +84,32 @@ function bucket.empty(clammy, config, turnedIn, isReset)
 	for idx in ipairs(config.items) do
 		clammy.bucket[idx] = 0;
 	end
-	if (not isReset and turnedIn) then
+	if (not isReset) then
+		local file;
+		if (config.logResults[1] == true) then
+			file = openLogFile(clammy, turnedIn);
+		end
 		for _, item in ipairs(clammy.trackingBucket) do
-			clammy.sessionValue = clammy.sessionValue + item.gil;
+			if (turnedIn) then
+				clammy.sessionValue = clammy.sessionValue + item.gil;
+			end
+			if (config.logResults[1] == true) then
+				local fdata = ('%s, %s, %s, %s, %s, %s, %s, %s, %s\n'):fmt(
+					item.digTime,
+					item.item,
+					item.gil,
+					item.currentSkill,
+					item.hasHQLegs,
+					item.GaveSkillUp,
+					item.DigsSinceSkillUp,
+					item.NewBucket,
+					item.CausedBucketToBreak
+				);
+				file:write(fdata);
+			end
+		end
+		if (config.logResults[1] == true) then
+			closeLogFile(file);
 		end
 	end
 	clammy.trackingBucket = {};
@@ -74,6 +127,7 @@ function bucket.start(clammy, config)
 	clammy.bucketsReceived = clammy.bucketsReceived + 1;
 	clammy.hasBucket = true;
 	clammy.bucketIsBroke = false;
+	clammy.newBucket = true;
 	clammy.bucketStartTime = os.clock();
 	return clammy;
 end
@@ -93,6 +147,8 @@ local function resetInactiveSession(clammy)
 	clammy.bucketAverageTime = 0;
 	clammy.bucketTimeWith = 0;
 	clammy.sessionWasReset = false;
+	clammy.fileName = ('log_%s.txt'):fmt(os.date('%Y_%m_%d__%H_%M_%S'));
+	clammy.filePath = clammy.fileDir .. clammy.fileName;
 end
 
 function bucket.updateLastAction(clammy)
@@ -125,8 +181,31 @@ function bucket.resetSession(clammy, config)
 	return clammy;
 end
 
-function bucket.addItem(clammy, config, item, idx)
-	table.insert(clammy.trackingBucket, { gil = item.gil[1] });
+function bucket.addItem(clammy, config, item, idx, broke)
+	local wasBroke = false;
+	if (broke) then
+		wasBroke = true;
+	end
+	table.insert(clammy.trackingBucket, {
+		digTime = os.date('%Y-%m-%dT%H:%M:%S'),
+		item = item.item,
+		gil = item.gil[1],
+		currentSkill = config.clammingSkill[1],
+		hasHQLegs = clammy.hasHQLegs,
+		GaveSkillUp = clammy.skilledUp,
+		DigsSinceSkillUp = clammy.digsSinceSkillUp,
+		NewBucket = clammy.newBucket,
+		CausedBucketToBreak = wasBroke,
+	});
+	if (clammy.skilledUp == true) then
+		clammy.skilledUp = false;
+		clammy.digsSinceSkillUp = 1;
+	else
+		clammy.digsSinceSkillUp = clammy.digsSinceSkillUp + 1;
+	end
+	if (clammy.newBucket == true) then
+		clammy.newBucket = false;
+	end
 	bucket.updateLastAction(clammy);
 	clammy.weight = clammy.weight + item.weight;
 	clammy.money = clammy.money + item.gil[1];

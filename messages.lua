@@ -96,6 +96,7 @@ function messages.handleText(e, clammy, config, settings)
 			if (increase > 0) then
 				bucket.updateLastAction(clammy);
 				clammy.sessionSkillGain = clammy.sessionSkillGain + increase;
+				clammy.skilledUp = true;
 			end
 			if (config.clammingSkill[1] ~= value) then
 				config.clammingSkill[1] = value;
@@ -153,7 +154,7 @@ function messages.handleText(e, clammy, config, settings)
 		local matched = false;
 		for idx, item in ipairs(config.items) do
 			if (foundItem:find(item.item:lower(), 1, true) ~= nil) then
-				bucket.addItem(clammy, config, item, idx);
+				bucket.addItem(clammy, config, item, idx, broke);
 				matched = true;
 				break;
 			end

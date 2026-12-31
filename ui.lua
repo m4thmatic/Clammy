@@ -3,6 +3,12 @@ local bucket = require('bucket');
 local chat = require('chat');
 local d3d8 = require('d3d8');
 local ffi = require('ffi');
+
+pcall(ffi.cdef, [[
+    int __stdcall mciSendStringA(const char* cmd, char* ret, unsigned int retLen, void* hwnd);
+]]);
+local okWinmm, winmm = pcall(ffi.load, 'winmm');
+
 local imgui = require('imgui');
 local ui = {};
 local defaultFont = imgui.GetFont();
@@ -73,14 +79,29 @@ function ui.unloadIcons()
 	end
 end
 
-local playSound = function(clammy, Config)
+local function mediaControlInterface(cmd)
+    if (not okWinmm) then return -1; end
+    return winmm.mciSendStringA(cmd, nil, 0, nil);
+end
+
+local playSound = function(clammy, config)
+
 	local waveFile = 'clam.wav';
 	if (clammy.stopSound == true) then
 		waveFile = 'stop.wav';
 		clammy.stopSound = false;
 	end
-	if (Config.tone[1] == true) and (clammy.playTone == true) then
-		ashita.misc.play_sound(addon.path:append(waveFile));
+	if (config.tone[1] == true) and (clammy.playTone == true) then
+		mediaControlInterface('close clamTone');
+		local played = (mediaControlInterface(string.format('open "%s" type mpegvideo alias clamTone', addon.path:append(waveFile))) == 0)
+            and (mediaControlInterface(string.format('setaudio clamTone volume to %d', (config.alertVolume[1] * 10))) == 0)
+            and (mediaControlInterface('play clamTone') == 0);
+
+		if (not played) then
+			mediaControlInterface('close clamTone');
+            ashita.misc.play_sound(path);
+		end
+
 		clammy.playTone = false;
 	end
     return clammy;
@@ -119,7 +140,11 @@ local function renderBucketConfig(settingsTabHeight, clammy, Config)
 		if (Config.tone[1] == true) then
 			imgui.Checkbox('Stop Tone', Config.useStopTone);
 			imgui.ShowHelp('Play a separate tone at the set turn-in weight.');
+			imgui.SliderFloat('Alert Tone Volume', Config.alertVolume, 1, 100, "%.0f");
+			imgui.ShowHelp('Set Alert tone volume.');
 		end
+		imgui.Checkbox('Log results', Config.logResults);
+		imgui.ShowHelp('Log results to the addon folder.');
 		imgui.SetNextItemWidth(100);
 		imgui.InputInt('High Value Amount', Config.highValue);
 		imgui.ShowHelp('Value threshold for stopping with less than 20 ponze remaining.');
