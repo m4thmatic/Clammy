@@ -61,6 +61,8 @@ local defaultConfig = T{
 	showDigsPerMinute = T{ true, },
 	clammingSkill = T{ 0.0, },
 	showClammingSkill = T{ true, },
+	logResults = T{ true, },
+	alertVolume = T{ 30 },
 }
 local Config = Settings.load(defaultConfig);
 
@@ -96,7 +98,14 @@ local clammy = T{
 	stopSound = false,
 	playTone = false,
 	showItemSeparator = false,
+	fileName = ('log_%s.txt'):fmt(os.date('%Y_%m_%d__%H_%M_%S')),
+	fileDir = ('%s\\addons\\Clammy\\logs\\'):fmt(AshitaCore:GetInstallPath()),
+	skilledUp = false,
+	digsSinceSkillUp = 0,
+	newBucket = true,
 }
+
+clammy.filePath = clammy.fileDir .. clammy.fileName;
 
 local function applySettings(settings)
 	local migrated = settings.autoResetLog ~= nil or settings.resetFullSession ~= nil
